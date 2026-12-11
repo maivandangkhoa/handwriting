@@ -13,7 +13,7 @@ def camera_text(camera, worker, extra: str = "") -> str:
         f"tracking FPS : {worker.fps.rate():5.1f}\n"
         f"inference ms : {worker.inference_ms.average():5.1f} (model call only, not end-to-end)\n"
         f"resolution   : {info.width}x{info.height} (driver FPS {info.fps:.0f})\n"
-        f"hands        : {worker.last_hand_count}\n"
+        f"hands        : {worker.last_hand_count} (search: {worker.search_state})\n"
         f"dropped      : {worker.dropped} camera frames skipped" + (f"\n{extra}" if extra else "")
     )
 

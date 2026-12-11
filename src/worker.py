@@ -8,6 +8,7 @@ from PySide6.QtGui import QImage
 
 from . import config
 from .camera import Camera, CameraError
+from .hand_search import HandSearch
 from .hand_tracker import HAND_CONNECTIONS, INDEX_FINGER_TIP, Detection, HandTracker, ModelError
 from .metrics import RateCounter, TimingStat
 from .pose_tracker import POSE_CONNECTIONS, PoseTracker
@@ -15,11 +16,16 @@ from .pose_tracker import POSE_CONNECTIONS, PoseTracker
 log = logging.getLogger(__name__)
 
 
-def render_preview(frame: np.ndarray, det: Detection, mirror: bool, flip_vertical: bool = False) -> QImage:
-    """Downscaled BGR frame with landmarks and a highlighted index fingertip, optionally mirrored/flipped."""
+def render_preview(frame: np.ndarray, det: Detection, mirror: bool, flip_vertical: bool = False,
+                   crop=None) -> QImage:
+    """Downscaled BGR frame with landmarks and a highlighted index fingertip, optionally mirrored/flipped; `crop` is
+    the hand-search region of this frame (raw pixels), drawn in yellow."""
     h, w = frame.shape[:2]
     scale = config.PREVIEW_WIDTH / w
     img = cv2.resize(frame, (config.PREVIEW_WIDTH, int(h * scale)))
+    if crop is not None:
+        cv2.rectangle(img, (int(crop[0] * scale), int(crop[1] * scale)), (int(crop[2] * scale), int(crop[3] * scale)),
+                      (0, 220, 255), 1)
     for hand in det.hands or ([det.landmarks_px] if det.landmarks_px is not None else []):
         pts = (hand * scale).astype(int)
         for a, b in HAND_CONNECTIONS:
@@ -50,10 +56,12 @@ class TrackingWorker(QThread):
         self.flip_vertical = False
         self.pose = False                   # True: track the body (Mirror dance) instead of the hands
         self.num_hands = config.NUM_HANDS   # the UI raises this to 2 for typing; applied live in run()
+        self.roi = None                     # (x0, y0, x1, y1): look for hands only there (set by the UI), None = whole frame
         self.fps = RateCounter(config.METRICS_WINDOW_SECONDS)
         self.inference_ms = TimingStat()
         self.processed = 0
         self.last_hand_count = 0
+        self.search_state = "-"             # HandSearch state (board / follow / scan) for the diagnostics
 
     def stop(self) -> None:
         self.requestInterruption()
@@ -66,6 +74,7 @@ class TrackingWorker(QThread):
             self.failed.emit(str(exc))
             return
         pose_tracker = None
+        search = HandSearch()
         last_seq = -1
         try:
             while not self.isInterruptionRequested():
@@ -79,12 +88,19 @@ class TrackingWorker(QThread):
                     tracker = HandTracker(num_hands=self.num_hands)
                 if self.pose and pose_tracker is None:
                     pose_tracker = PoseTracker()
-                det = (pose_tracker if self.pose else tracker).detect(frame)
+                crop = None
+                if self.pose:
+                    det = pose_tracker.detect(frame)
+                elif tracker.num_hands == 1:
+                    det, crop = search.detect(tracker, frame, self.roi)
+                else:
+                    det = tracker.detect(frame, self.roi)
+                self.search_state = search.state if not self.pose and tracker.num_hands == 1 else "-"
                 self.processed += 1
                 self.fps.tick()
                 self.inference_ms.add(det.inference_ms)
                 self.last_hand_count = det.hand_count
-                self.result.emit(render_preview(frame, det, self.mirror, self.flip_vertical), det)
+                self.result.emit(render_preview(frame, det, self.mirror, self.flip_vertical, crop), det)
         except Exception as exc:
             log.exception("Tracking loop crashed")
             self.failed.emit(f"Tracking stopped: {exc}")

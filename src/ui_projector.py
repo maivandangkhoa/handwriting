@@ -29,6 +29,13 @@ class ProjectorApps:
         return {1: self.proj, 3: self.draw_proj, 4: self.piano, 5: self.gomoku, 6: self.coloring,
                 7: self.animals, 8: self.dance, 9: self.keyboard}.get(self.mode)
 
+    def _sync_hand_roi(self):
+        """Once a projector app knows where its canvas is, the tracker looks only around it (Mirror dance tracks
+        bodies over the whole frame, so it keeps None)."""
+        app = self.projector_app
+        if self.worker is not None:
+            self.worker.roi = app.hand_roi() if app is not None and self.mode != 8 else None
+
     def _load_piano_sounds(self, row: int):
         """The 24 tones are synthesised on first use of the piano, not at start-up."""
         if row == 4 and self.piano.player is None:

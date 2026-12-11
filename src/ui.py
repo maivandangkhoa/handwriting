@@ -235,6 +235,7 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         elif self.projector_app is not None:
             self.projector_app.overlay(pixmap)
         self.preview.setPixmap(pixmap)
+        self._sync_hand_roi()
         raw = det.tip_px
         self.last_tip_raw = raw
         if self.mode == 2:

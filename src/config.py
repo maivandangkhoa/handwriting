@@ -33,6 +33,17 @@ NUM_HANDS = 1
 MIN_DETECTION_CONFIDENCE = 0.5
 MIN_PRESENCE_CONFIDENCE = 0.5
 MIN_TRACKING_CONFIDENCE = 0.5
+# Projector apps hand MediaPipe only the region around the calibrated canvas, so a far-off hand has more pixels.
+HAND_ROI_MARGIN = 0.25      # padding on each side, as a fraction of the canvas's larger camera-space side
+HAND_ROI_MAX_AREA = 0.8     # a crop covering more of the frame than this gains little: use the whole frame
+# Hybrid search for far-off hands (one-hand modes, see hand_search.py).
+HAND_SMALL_FRACTION = 0.12  # hand box (longest side) below this share of the searched region = too small: follow it
+HAND_BIG_HYSTERESIS = 1.3   # following stops once the hand is this many times the threshold above
+HAND_FOLLOW_SCALE = 2.5     # follow crop side = this x the hand box's longest side
+HAND_FOLLOW_MIN_PX = 128    # ... but at least this many pixels
+HAND_FOLLOW_MISSES = 3      # frames without the hand before following gives up and scans
+HAND_TILE_GRID = (2, 2)     # scan tiles (columns, rows) over the searched region ...
+HAND_TILE_SIZE = 0.6        # ... each this share of its width and height (so neighbours overlap)
 
 # Mirror the camera by default? Off suits a camera that faces the same way as the user (e.g. aimed at the screen).
 DEFAULT_MIRROR = False

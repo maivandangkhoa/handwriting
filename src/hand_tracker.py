@@ -21,6 +21,23 @@ HAND_CONNECTIONS = (
 )
 
 
+Box = tuple[int, int, int, int]   # x0, y0, x1, y1 in raw-frame pixels (x1, y1 exclusive)
+
+
+def crop_box(points: list[tuple[float, float]], frame_size: tuple[int, int],
+             margin: float = config.HAND_ROI_MARGIN, max_area: float = config.HAND_ROI_MAX_AREA) -> Box | None:
+    """Bounding box of `points` padded by `margin` x its larger side and clipped to the frame; None when that is
+    (nearly) the whole frame anyway, or degenerate."""
+    w, h = frame_size
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    pad = margin * max(max(xs) - min(xs), max(ys) - min(ys))
+    x0, y0 = max(0, int(min(xs) - pad)), max(0, int(min(ys) - pad))
+    x1, y1 = min(w, int(max(xs) + pad + 1)), min(h, int(max(ys) + pad + 1))
+    if x1 - x0 < 32 or y1 - y0 < 32 or (x1 - x0) * (y1 - y0) > max_area * w * h:
+        return None
+    return (x0, y0, x1, y1)
+
+
 class ModelError(RuntimeError):
     """Model asset missing or MediaPipe failed to initialise; the message is shown to the user."""
 
@@ -47,40 +64,58 @@ class Detection:
 class HandTracker:
     def __init__(self, model_path: Path = config.MODEL_PATH, num_hands: int = config.NUM_HANDS):
         self.num_hands = num_hands
-        loose = num_hands > 1   # typing: favour finding both hands over avoiding the occasional false hand
+        self._model_path = model_path
         if not Path(model_path).is_file():
             raise ModelError(
                 f"Hand Landmarker model not found at {model_path}. Run: python scripts/download_model.py"
             )
+        self._landmarker = self._create(vision.RunningMode.VIDEO)
+        self._still = None      # IMAGE-mode twin for crops that move every frame; created on first use
+        self._last_ts_ms = -1
+
+    def _create(self, mode):
+        loose = self.num_hands > 1   # typing: favour finding both hands over avoiding the occasional false hand
         try:
             options = vision.HandLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(model_path)),
-                running_mode=vision.RunningMode.VIDEO,
-                num_hands=num_hands,
+                base_options=BaseOptions(model_asset_path=str(self._model_path)),
+                running_mode=mode,
+                num_hands=self.num_hands,
                 min_hand_detection_confidence=config.TYPING_MIN_CONFIDENCE if loose else config.MIN_DETECTION_CONFIDENCE,
                 min_hand_presence_confidence=config.TYPING_MIN_CONFIDENCE if loose else config.MIN_PRESENCE_CONFIDENCE,
                 min_tracking_confidence=config.TYPING_MIN_CONFIDENCE if loose else config.MIN_TRACKING_CONFIDENCE,
             )
-            self._landmarker = vision.HandLandmarker.create_from_options(options)
+            return vision.HandLandmarker.create_from_options(options)
         except Exception as exc:  # MediaPipe raises bare RuntimeError/ValueError for bad assets
             log.exception("HandLandmarker init failed")
-            raise ModelError(f"Could not initialise MediaPipe with {model_path}: {exc}") from exc
-        self._last_ts_ms = -1
+            raise ModelError(f"Could not initialise MediaPipe with {self._model_path}: {exc}") from exc
 
-    def detect(self, frame_bgr: np.ndarray) -> Detection:
-        h, w = frame_bgr.shape[:2]
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+    def detect(self, frame_bgr: np.ndarray, roi: Box | None = None, still: bool = False) -> Detection:
+        """Hands in `frame_bgr`, or only in its `roi` (x0, y0, x1, y1 pixels); landmarks are always in full-frame
+        pixels and `Detection.frame` is the full frame. `still`: treat the image on its own (IMAGE mode), for a
+        crop that moves between frames, which VIDEO mode's frame-to-frame tracking would misplace."""
+        x0, y0 = (roi[0], roi[1]) if roi else (0, 0)
+        crop = frame_bgr[roi[1]:roi[3], roi[0]:roi[2]] if roi else frame_bgr
+        h, w = crop.shape[:2]
+        rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        ts = max(int(time.monotonic() * 1000), self._last_ts_ms + 1)  # must strictly increase
-        self._last_ts_ms = ts
         start = time.perf_counter()
-        result = self._landmarker.detect_for_video(image, ts)
+        if still:
+            if self._still is None:
+                self._still = self._create(vision.RunningMode.IMAGE)
+            result = self._still.detect(image)
+        else:
+            ts = max(int(time.monotonic() * 1000), self._last_ts_ms + 1)  # must strictly increase
+            self._last_ts_ms = ts
+            result = self._landmarker.detect_for_video(image, ts)
         ms = (time.perf_counter() - start) * 1000.0
         if not result.hand_landmarks:
             return Detection(None, 0, ms, frame=frame_bgr)
-        hands = [np.array([[lm.x * w, lm.y * h] for lm in hand], dtype=np.float32) for hand in result.hand_landmarks]
+        hands = [np.array([[x0 + lm.x * w, y0 + lm.y * h] for lm in hand], dtype=np.float32)
+                 for hand in result.hand_landmarks]
         labels = [(cats[0].category_name if cats else "") for cats in result.handedness]
         return Detection(hands[0], len(hands), ms, hands, labels, frame_bgr)
 
     def close(self) -> None:
         self._landmarker.close()
+        if self._still is not None:
+            self._still.close()

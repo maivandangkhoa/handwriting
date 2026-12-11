@@ -11,11 +11,12 @@ import os
 import time
 
 import cv2
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 
 from . import config
 from .calibration import CalibrationError, CoordinateMapper
+from .hand_tracker import Box, crop_box
 from .preview import preview_to_view
 from .projector_calib import MarkerError, find_markers, order_corners
 
@@ -132,6 +133,13 @@ class ProjectorSurface:
         corners = [(0, 0), (self.canvas_size[0], 0), self.canvas_size, (0, self.canvas_size[1])]
         return self.mapper.canvas_to_view_many(corners)
 
+    def hand_roi(self) -> Box | None:
+        """Raw-frame region around the calibrated canvas that the hand tracker should look at, or None (whole frame)."""
+        view = self.canvas_in_view()
+        if view is None:
+            return None
+        return crop_box([self.mapper.to_view(p) for p in view], self.mapper.frame_size)   # to_view is its own inverse
+
     # ---- preview overlay ----
     def overlay(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
@@ -148,6 +156,10 @@ class ProjectorSurface:
             if view is not None:
                 p.setPen(QPen(QColor(0, 255, 255, 170), 2))
                 p.drawPolygon(QPolygonF([QPointF(x * scale, y * scale) for x, y in view]))
+            if (roi := self.hand_roi()) is not None:     # the region the hand tracker looks at
+                a, b = self.mapper.to_view(roi[:2]), self.mapper.to_view(roi[2:])
+                p.setPen(QPen(QColor(255, 255, 255, 120), 1, Qt.DashLine))
+                p.drawRect(QRectF(QPointF(a[0] * scale, a[1] * scale), QPointF(b[0] * scale, b[1] * scale)).normalized())
             if (pointer := self.pointer_ring()) is not None:
                 v = self.mapper.canvas_to_view(pointer[0])
                 if v is not None:

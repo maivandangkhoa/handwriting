@@ -158,12 +158,34 @@ class ShadowTouchDetector:
         return TouchSample(True, score, near, self._touching)
 
     def _score(self, gray: np.ndarray, lm: np.ndarray, palm: float, scale: float) -> tuple[float | None, float | None]:
-        h, w = gray.shape
+        shadow = self._shadow(gray, [lm], palm, scale)
+        return (None, None) if shadow is None else self._tip_score(shadow, lm[INDEX_FINGER_TIP], palm)
+
+    def measure_tips(self, frame: np.ndarray, hands: list[np.ndarray], tips: list[tuple[int, int]]) -> list[bool]:
+        """For several fingertips at once ((hand index, landmark index) pairs): is each close enough to its shadow to
+        be on the surface? Needs the touch references. One shadow mask serves every fingertip."""
+        self.hand_seen()
+        if self._bg is None or self._on is None or not hands:
+            return [False] * len(tips)
+        gray, scale = self._gray(frame)
+        lms = [h * scale for h in hands]
+        palms = [max(math.dist(lm[WRIST], lm[MIDDLE_MCP]), 8.0) for lm in lms]
+        shadow = self._shadow(gray, lms, sum(palms) / len(palms), scale)
+        if shadow is None:
+            return [False] * len(tips)
+        out = []
+        for h, i in tips:
+            score, near = self._tip_score(shadow, lms[h][i], palms[h])
+            out.append(score is not None and near is not None and near <= config.TOUCH_NEAR_MAX and score < self._on)
+        return out
+
+    def _shadow(self, gray: np.ndarray, lms: list[np.ndarray], palm: float, scale: float) -> np.ndarray | None:
+        """The visible shadow (not the hands themselves) as a 0/1 mask, or None if there is no valid scene to judge."""
         valid = self._valid(gray.shape, scale)
         ratio = gray / (self._bg + 1.0)
         sample = ratio[::4, ::4][valid[::4, ::4]]
         if sample.size == 0:
-            return None, None
+            return None
         gray = gray / max(float(np.median(sample)), 0.3)   # a global exposure change is not a shadow
         ambient = 0.0 if self._ambient is None else self._ambient
         lost = (self._bg - gray) / (self._bg - ambient + 1.0)    # share of the projected light that is gone
@@ -172,13 +194,16 @@ class ShadowTouchDetector:
 
         margin = max(int(config.TOUCH_HAND_MARGIN * palm), 2)
         hand = np.zeros_like(shadow)
-        cv2.fillConvexPoly(hand, cv2.convexHull(lm.astype(np.int32)), 1)
+        for lm in lms:
+            cv2.fillConvexPoly(hand, cv2.convexHull(lm.astype(np.int32)), 1)
         hand = cv2.dilate(hand, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1)))
         shadow[hand > 0] = 0
         shadow = cv2.morphologyEx(shadow, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        shadow = self._drop_specks(shadow, palm)
+        return self._drop_specks(shadow, palm)
 
-        tip = lm[INDEX_FINGER_TIP]
+    @staticmethod
+    def _tip_score(shadow: np.ndarray, tip, palm: float) -> tuple[float | None, float | None]:
+        h, w = shadow.shape
         tx, ty = min(max(int(round(tip[0])), 0), w - 1), min(max(int(round(tip[1])), 0), h - 1)
         disc = np.zeros_like(shadow)
         cv2.circle(disc, (tx, ty), int(config.TOUCH_DISC_RADIUS * palm), 1, -1)

@@ -5,6 +5,7 @@ import logging
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from .keyboard_sound import KeySounds
 from .piano_sound import QtPlayer
 from .projector_window import ProjectorWindow
 
@@ -26,7 +27,7 @@ class ProjectorApps:
     def projector_app(self):
         """The projector app of the current mode, else None."""
         return {1: self.proj, 3: self.draw_proj, 4: self.piano, 5: self.gomoku, 6: self.coloring,
-                7: self.animals, 8: self.dance}.get(self.mode)
+                7: self.animals, 8: self.dance, 9: self.keyboard}.get(self.mode)
 
     def _load_piano_sounds(self, row: int):
         """The 24 tones are synthesised on first use of the piano, not at start-up."""
@@ -36,6 +37,14 @@ class ProjectorApps:
             except Exception as exc:   # no audio support: the piano still shows, silently
                 log.error("Piano sound unavailable: %s", exc)
                 self.piano.message = f"Piano sound unavailable ({exc}); the keys will light up but stay silent."
+
+    def _load_key_sounds(self, row: int):
+        if row == 9 and self.keyboard.player is None:
+            try:
+                self.keyboard.player = KeySounds()
+            except Exception as exc:
+                log.error("Keyboard sound unavailable: %s", exc)
+                self.keyboard.message = f"Keyboard sound unavailable ({exc}); keys will type silently."
 
     def _release_pointers(self):
         for g in (self.game, self.gomoku_game, self.coloring_game):

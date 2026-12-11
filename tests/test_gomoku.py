@@ -83,7 +83,7 @@ class GomokuRig(Rig):
 def calibrated_gomoku() -> GomokuRig:
     rig = GomokuRig()
     rig.app.start_calibration(rig.t)
-    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) * 2 + 4)
+    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES)
     assert rig.app.phase == "learn", rig.app.message
     rig.step(n=int(config.BACKGROUND_EMPTY_S / DT) + config.BACKGROUND_FRAMES + 3)
     ring = rig.app.target

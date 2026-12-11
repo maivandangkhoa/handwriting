@@ -40,7 +40,7 @@ def test_calibration_finds_the_canvas_and_maps_camera_points_onto_it():
     app = ProjectorDraw(DrawingState(), (1280, 720), CANVAS, False, False)
     t = 0.0
     app.start_calibration(t)
-    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4, t)
+    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES, t)
     assert app.drawing, app.message
     seen = cv2.perspectiveTransform(np.float32([[(900, 200)]]), H)[0, 0]
     mapped = app.mapper.map((float(seen[0]), float(seen[1])), clamp=False)
@@ -50,7 +50,7 @@ def test_calibration_finds_the_canvas_and_maps_camera_points_onto_it():
 def test_camera_orientation_change_drops_back_to_idle():
     app = ProjectorDraw(DrawingState(), (1280, 720), CANVAS, False, False)
     app.start_calibration(0.0)
-    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4)
+    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES)
     app.mapper.set_mirror(True)
     run(app, 1)
     assert not app.drawing and app.phase == "idle"
@@ -62,7 +62,7 @@ def test_a_stopped_camera_keeps_a_finished_calibration_but_ends_an_unfinished_on
     app.camera_stopped()
     assert app.phase == "idle"
     app.start_calibration(0.0)
-    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4)
+    run(app, int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES)
     app.camera_stopped()
     assert app.drawing
 

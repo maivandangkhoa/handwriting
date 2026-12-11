@@ -53,6 +53,26 @@ Requested 1280x720 @ 30 FPS; the actual values are read back and shown in Diagno
 - Smoothing: One Euro filter (`ONE_EURO_MIN_CUTOFF` lower = steadier at rest, `ONE_EURO_BETA` higher = less lag
   while moving, both in `src/config.py`).
 
+## Vivia: the projector screen of the Android app, with all its games
+*Vivia* (the default application) shows exactly what the Vivia app (`../vivia`, Android TV on the XGIMI projector)
+shows: the game list down the left (Draw, Chess, Colouring, Piano, Gomoku, Go, Keyboard, Whack-a-mole, Bubbles,
+Memory, Connect dots, Counting, Shapes, Dance) with the language flags (English / Tiếng Việt / 한국어) at the bottom,
+the game in a framed area, and the info bar under it (camera preview + HUD). Everything is drawn for Vivia's 1920x1080
+screen and scaled to the canvas, so it looks the same on the Mac and on the projector.
+`python app.py --vivia [screen]` opens it alone, full screen (default: the last screen; Esc leaves full screen) and
+starts the camera.
+- Point your index finger at the screen and **hold still** on a button, colour or menu entry to press it (0.2-0.4 s,
+  a green bar fills). With a touch camera (see two-camera touch) touching the wall presses at once.
+- *Open on projector screen*, then *Calibrate Projector* (four discs at the canvas corners) maps the camera to the
+  screen; before that the whole camera frame is stretched over the screen, as in Vivia.
+- The keyboard replaces the remote (click the canvas first): **Enter** = OK (new game / clear), hold Enter = calibrate;
+  **Up** = pen style in Draw, hold Up = next game; **Left / Right** = Vivia's ◀▶; **Down** = mirror; **M** = preview,
+  hold M = screen-edge frame. The **mouse** over the canvas is a stand-in fingertip (left button = pen down in Draw), to
+  try the games without a camera.
+- Not ported: the voice-assistant pet (it needs Vivia's LiveKit backend) and the phone cameras.
+- Code: `src/vivia/` (one module per screen, ported 1:1 from the Kotlin views), `projector_vivia.py` (camera ->
+  screen), `ui_vivia.py` (window wiring). `python scripts/vivia_shot.py <game> out.png` renders a screen without camera.
+
 ## Chess on a projector (touch the pieces)
 Choose **Chess on projector (touch the pieces)**. The screen is a projector, the camera sees the projected board, your
 hand **and its shadow**. You touch a piece with the index finger, then touch the square it should go to (or touch a

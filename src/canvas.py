@@ -1,4 +1,6 @@
 """Canvas widget: draws strokes (Air Drawing) or the chess board (Chess) in logical canvas coordinates."""
+import time
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -20,6 +22,7 @@ BOARD_PAINTERS = {GomokuGame: paint_gomoku, ColoringGame: paint_coloring}    # o
 TARGETS = [(0.06, 0.08), (0.94, 0.08), (0.94, 0.92), (0.06, 0.92)]  # TL, TR, BR, BL as canvas fractions
 LIGHT, DARK = QColor(240, 217, 181), QColor(181, 136, 99)
 HIGHLIGHT = QColor(255, 235, 120)
+LONG_PRESS_S = 0.5
 
 
 class CanvasWidget(QWidget):
@@ -35,6 +38,9 @@ class CanvasWidget(QWidget):
         self.pinching = False
         self.target_index: int | None = None  # calibration target to highlight
         self.setMinimumSize(480, 270)
+        self.setMouseTracking(True)            # an app with `mouse` takes the mouse as a stand-in fingertip
+        self.setFocusPolicy(Qt.StrongFocus)    # an app with `keys` takes those keys (Vivia: the remote)
+        self._key_down: dict[int, float] = {}
 
     @property
     def lit_ink(self) -> bool:
@@ -45,6 +51,46 @@ class CanvasWidget(QWidget):
         s = min(self.width() / CANVAS_SIZE[0], self.height() / CANVAS_SIZE[1])
         w, h = CANVAS_SIZE[0] * s, CANVAS_SIZE[1] * s
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h), s
+
+    # ---- stand-in input for apps that take it (Vivia) ----
+    def _to_canvas(self, pos) -> tuple[float, float] | None:
+        rect, s = self._viewport()
+        if not rect.contains(pos):
+            return None
+        return ((pos.x() - rect.x()) / s, (pos.y() - rect.y()) / s)
+
+    def _send_mouse(self, event, down: bool) -> None:
+        if hasattr(self.projector, "mouse"):
+            self.projector.mouse(self._to_canvas(event.position()), down)
+
+    def mouseMoveEvent(self, event):
+        self._send_mouse(event, bool(event.buttons() & Qt.LeftButton))
+
+    def mousePressEvent(self, event):
+        self.setFocus()
+        self._send_mouse(event, event.button() == Qt.LeftButton)
+
+    def mouseReleaseEvent(self, event):
+        self._send_mouse(event, False)
+
+    def leaveEvent(self, event):
+        if hasattr(self.projector, "mouse"):
+            self.projector.mouse(None, False)
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() not in getattr(self.projector, "keys", ()):
+            return super().keyPressEvent(event)
+        if not event.isAutoRepeat():
+            self._key_down[event.key()] = time.monotonic()
+
+    def keyReleaseEvent(self, event):
+        """A key held LONG_PRESS_S or more is a long press, like the remote's."""
+        if event.key() not in getattr(self.projector, "keys", ()):
+            return super().keyReleaseEvent(event)
+        start = self._key_down.pop(event.key(), None) if not event.isAutoRepeat() else None
+        if start is not None:
+            self.projector.key(event.key(), time.monotonic() - start >= LONG_PRESS_S)
 
     def paintEvent(self, _event):
         p = QPainter(self)

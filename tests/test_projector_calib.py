@@ -101,3 +101,18 @@ def test_disc_cut_by_the_image_edge_gets_a_specific_message():
     lit, dark = up(lit), up(dark)
     with pytest.raises(MarkerError, match="cut off"):
         find_markers(dark, lit)
+
+
+def test_finds_small_faint_discs_of_a_far_camera():
+    """A far, oblique touch camera: four faint discs of ~80 px each, under 0.1 % of the frame together (the old
+    99.9th-percentile check read that as noise and said the discs were not visible)."""
+    rng = np.random.default_rng(5)
+    dark = np.clip(rng.normal(120, 2, (720, 1280, 3)), 0, 255).astype(np.uint8)
+    lit = np.clip(rng.normal(120, 2, (720, 1280, 3)), 0, 255)
+    centres = [(500, 300), (700, 305), (690, 420), (510, 415)]
+    for x, y in centres:
+        cv2.circle(lit, (x, y), 5, (130, 140, 135), -1, cv2.LINE_AA)   # one channel brighter: a DLP flash
+    found = find_markers(dark, lit.astype(np.uint8))
+    assert len(found) == 4
+    for x, y in centres:
+        assert min(np.hypot(x - fx, y - fy) for fx, fy in found) < 1.5

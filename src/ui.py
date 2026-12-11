@@ -20,12 +20,11 @@ from .camera import Camera
 from .diagnostics import camera_text, mapping_text
 from .drawing import DrawingState
 from .filters import OneEuroFilter2D
-from .gesture import PinchDetector, PointDetector, index_extension, pinch_point
+from .gesture import PinchDetector, PointDetector
 from .preview import PreviewLabel
 from .keyboard_proj import ProjectorKeyboard
 from .piano_mode import ProjectorPiano
 from .dance_controls import DanceControls
-from .dance_music import SONG_NAMES, DancePlayer
 from .projector_dance import ProjectorDance
 from .projector_chess import ProjectorChess
 from .projector_gomoku import ProjectorGomoku
@@ -33,12 +32,15 @@ from .projector_draw import ProjectorDraw
 from .projector_window import ProjectorControls, ProjectorWindow
 from .typing_mode import TypingControls, TypingMode, real_char
 from .ui_camera import CameraLifecycle
+from .ui_drawing import DrawingInput
 from .ui_projector import ProjectorApps
+from .ui_touchcam import TOUCH_APPS, TouchCamera
+from .ui_vivia import VIVIA_MODE, ViviaHost
 from .worker import CameraOpener, TrackingWorker
 
 log = logging.getLogger(__name__)
 
-class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
+class MainWindow(CameraLifecycle, ProjectorApps, DrawingInput, TouchCamera, ViviaHost, QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FingerTrace PoC — air-drawing (not touchscreen)")
@@ -50,7 +52,7 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.game = ChessGame()
         self.gomoku_game = GomokuGame()
         self.coloring_game = ColoringGame()
-        self.mode = 0   # 0 = Air Drawing, 1 = Chess, 2 = Keyboard typing, 3 = Air Drawing, 4 = Piano, 5 = Gomoku, 6 = Colouring, 7 = Animals, 8 = Mirror dance (1, 3-8 on the projector)
+        self.mode = 0   # 0 Air Drawing, 1 Chess, 2 Keyboard typing, 3 Air Drawing, 4 Piano, 5 Gomoku, 6 Colouring, 7 Animals, 8 Mirror dance, 9 Keyboard, 10 Vivia (1, 3-10 on the projector)
         self.pinch = PinchDetector()
         self.point = PointDetector()
         self.settings = QSettings("FingerTrace", "FingerTrace")
@@ -69,7 +71,8 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.animals = ProjectorAnimals(self.state, self.mapper.frame_size, CANVAS_SIZE, mirror, flip_v)
         self.dance = ProjectorDance(self.mapper.frame_size, CANVAS_SIZE, mirror, flip_v)
         self.coloring = ProjectorColoring(self.coloring_game, self.mapper.frame_size, CANVAS_SIZE, mirror, flip_v)
-        self.mappers = [self.mapper, self.typing.mapper, self.proj.mapper, self.draw_proj.mapper, self.piano.mapper, self.gomoku.mapper, self.coloring.mapper, self.animals.mapper, self.dance.mapper, self.keyboard.mapper]   # all follow the camera size / orientation
+        self._build_vivia(mirror, flip_v)
+        self.mappers = [self.mapper, self.typing.mapper, self.proj.mapper, self.draw_proj.mapper, self.piano.mapper, self.gomoku.mapper, self.coloring.mapper, self.animals.mapper, self.dance.mapper, self.keyboard.mapper, self.vivia.mapper]   # all follow the camera size / orientation
         self.proj_ctl = ProjectorControls()
         self.proj_ctl.calibrate_clicked.connect(self._calibrate_projector)
         self.proj_ctl.open_clicked.connect(self._open_projector)
@@ -101,6 +104,9 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self._refresh_cameras()
         self.timer = QTimer(self, interval=250, timeout=self._update_diagnostics)
         self.timer.start()
+        mode = self.settings.value("app_mode", VIVIA_MODE, type=int)
+        self.app_box.setCurrentIndex(mode)
+        self._on_app_selected(mode)
         self._update_diagnostics()
         QApplication.instance().installEventFilter(self)  # real keystrokes = ground truth in typing mode
 
@@ -128,7 +134,8 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
                                 "Colouring book on projector (touch a colour, then the picture)",
                                 "Animal colouring on projector (sweep your hand like a brush)",
                                 "Mirror dance on projector (a cartoon copies your whole body)",
-                                "Keyboard on projector (tap the keys, text shows above)"])
+                                "Keyboard on projector (tap the keys, text shows above)",
+                                "Vivia: every game with the projector screen's menu"])
         self.app_box.activated.connect(self._on_app_selected)
         self.camera_box = QComboBox()
         self.camera_box.activated.connect(self._on_camera_selected)  # user-driven only, not programmatic changes
@@ -177,7 +184,7 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
             side.addWidget(w)
         side.addLayout(cam_row)
         for w in (self.start_btn, self.draw_mode_box, self.draw_chk, self.mirror_chk, self.flip_chk, clear, self.new_game_btn, self.calib_btn,
-                  self.confirm_btn, reset, self.typing_ctl, self.dance_ctl, self.proj_ctl, self.mapping_label, self.hint, self.diag):
+                  self.confirm_btn, reset, self.typing_ctl, self.dance_ctl, self.proj_ctl, self._build_touchcam(), self.mapping_label, self.hint, self.diag):
             side.addWidget(w)
         side.addStretch(1)
         panel = QWidget()
@@ -196,14 +203,16 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.worker.mirror = self.mirror_chk.isChecked()
         self.worker.flip_vertical = self.flip_chk.isChecked()
         self.worker.num_hands = config.TYPING_NUM_HANDS if self.mode in (2, 4, 9) else config.NUM_HANDS
-        self.worker.pose = self.mode == 8
+        self.worker.pose = self.mode == 8 or self.mode == VIVIA_MODE and self.vivia.wants_pose
         self.worker.result.connect(self._on_result)
         self.worker.failed.connect(self._on_failed)
         self.worker.start()
         self.start_btn.setText("Stop Camera")
         self.message = ""
+        self._start_touch_camera()
 
     def _stop_worker(self):
+        self._stop_touch_camera()
         if self.worker is not None:
             self.worker.stop()
             self.worker = None
@@ -213,7 +222,7 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.typing.cancel_calibration()
         self.canvas.pinching = False
         self.last_tip_raw = None
-        for app in (self.proj, self.draw_proj, self.piano, self.gomoku, self.coloring, self.animals, self.dance, self.keyboard):
+        for app in self._surfaces():
             app.camera_stopped()
         self._cancel_calibration()
         self.start_btn.setText("Start Camera")
@@ -236,6 +245,8 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
             self.projector_app.overlay(pixmap)
         self.preview.setPixmap(pixmap)
         self._sync_hand_roi()
+        if self.projector_app is not None:
+            self.projector_app.feed_touch("A", det, time.monotonic())
         raw = det.tip_px
         self.last_tip_raw = raw
         if self.mode == 2:
@@ -247,6 +258,8 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
             self.piano.on_detection(det, time.monotonic())
         elif self.mode == 9:
             self.keyboard.on_detection(det, time.monotonic())
+        elif self.mode == VIVIA_MODE:
+            self._vivia_result(image, det)
         elif self.mode == 8:
             self.dance.on_detection(det, time.monotonic())
         elif self.mode in (3, 7):
@@ -264,40 +277,12 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
             self._update_drawing(det)
         self.canvas.update()
 
-    def _update_drawing(self, det, surface=None):
-        """Pinch mode: pointer = thumb/index midpoint, pen down only while pinched. Always mode: index tip, pen always
-        down. Point mode: index tip, pen down while the index finger is straight, lifted when it is curled.
-        On a projector `surface` supplies the mapping and the colour palette, which the pen must not draw on."""
-        mapper = self.mapper if surface is None else surface.mapper
-        pinching = self.pinch.update(det.landmarks_px)
-        pointing = self.point.update(det.landmarks_px)
-        if det.landmarks_px is None:
-            self.state.update(None)
-            self.canvas.pinching = False
-            if surface is not None:
-                surface.on_palette(None, time.monotonic())
-            return
-        style = 1 if self.mode == 7 else self.draw_style     # a brush paints wherever the finger is
-        raw = pinch_point(det.landmarks_px) if style == 0 else det.tip_px
-        point = mapper.map(raw)
-        pen_down = (pinching, True, pointing)[style]
-        if self.mode == 7:
-            pen_down = index_extension(det.landmarks_px) > config.BRUSH_LIFT_RATIO     # curl the finger / make a fist = lift
-        if surface is not None and surface.on_palette(point, time.monotonic()):
-            pen_down = False
-        self.state.update(point, pen_down=pen_down)
-        self.canvas.pinching = style != 1 and pen_down      # the cursor turns green while the pen is down
-
-    def _on_draw_mode(self, row: int):
-        self.draw_style = row
-        self.settings.setValue("draw_style", row)
-        self.state.end_stroke()
-
     # ---- application selection ----------------------------------------------------------
     def _on_app_selected(self, row: int):
         self._cancel_calibration()
         self.typing.cancel_calibration()
         self.mode = row
+        self.settings.setValue("app_mode", row)
         self.canvas.game = self.active_game
         self.canvas.typing = self.typing if row == 2 else None
         self.state.update(None)
@@ -312,17 +297,20 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self._bind_projector_window()
         if self.worker is not None:
             self.worker.num_hands = config.TYPING_NUM_HANDS if row in (2, 4, 9) else config.NUM_HANDS
-            self.worker.pose = row == 8
+        self._vivia_tracking()
+        if self.worker is not None:
+            self.worker.pose = row == 8 or row == VIVIA_MODE and self.vivia.wants_pose
         for sc in self.shortcuts:
             sc.setEnabled(row != 2)
         self.draw_mode_box.setVisible(row in (0, 3, 7))
         self.draw_chk.setVisible(row in (0, 3, 7))
-        self.clear_btn.setVisible(row not in (1, 4, 5, 6, 8))
+        self.clear_btn.setVisible(row not in (1, 4, 5, 6, 8, VIVIA_MODE))
         self.clear_btn.setText("Clear Canvas" if row in (0, 3, 7) else "Clear Text")
         self.new_game_btn.setVisible(row in (1, 5, 6))
         self.confirm_btn.setVisible(row == 0)
         self.calib_btn.setVisible(row in (0, 2))
-        self.proj_ctl.setVisible(row in (1, 3, 4, 5, 6, 7, 8, 9))
+        self.proj_ctl.setVisible(row in (1, 3, 4, 5, 6, 7, 8, 9, VIVIA_MODE))
+        self.touch_ctl.setVisible(row in TOUCH_APPS)
         self._load_piano_sounds(row)
         self._load_key_sounds(row)
         self.dance_ctl.setVisible(row == 8)
@@ -332,29 +320,6 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.message = ("Make the preview upright (Mirror / Flip Vertical), then Calibrate Keyboard."
                         if row == 2 else "")
         self.canvas.update()
-
-    def _on_dance_people(self, n: int):
-        self.settings.setValue("dance_people", n)
-        self.dance.set_max_people(n)
-
-    def _on_dance_song(self, index: int):
-        self.settings.setValue("dance_song", index)
-        self.dance_song = index
-        self._play_dance_music()
-
-    def _play_dance_music(self):
-        """The chosen song loops while the Mirror dance is the current app and is silent otherwise."""
-        song = SONG_NAMES[self.dance_song - 1] if self.mode == 8 and self.dance_song > 0 else None
-        if self.dance_music is None:
-            if song is None:
-                return
-            try:
-                self.dance_music = DancePlayer()
-            except Exception as exc:   # no audio support: the dance still works, silently
-                log.error("Dance music unavailable: %s", exc)
-                self.dance.message = f"Music unavailable ({exc})"
-                return
-        self.dance_music.play(song)
 
     def _on_auto_detect(self, on: bool):
         self.settings.setValue("auto_detect_keyboard", on)
@@ -497,7 +462,7 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         else:
             seen = (bool(self.typing.session.fingertips) if self.mode == 2 else
                     bool(self.piano.session.fingertips) if self.mode == 4 else
-                    bool(self.keyboard.session.fingertips) if self.mode == 9 else
+                    bool(self.keyboard.session.fingertips) if self.mode == 9 else self.vivia.hand if self.mode == VIVIA_MODE else
                     self.active_game.pointer is not None if self.chess_mode else self.state.cursor is not None)
             status = ("Body detected" if self.dance.visible else "No body detected") if self.mode == 8 else \
                 "Hand detected" if seen else "No hand detected"
@@ -505,8 +470,9 @@ class MainWindow(CameraLifecycle, ProjectorApps, QWidget):
         self.mapping_label.setText(mapping_text(self.mode, self.mapper, self.typing, self.projector_app))
         self.hint.setText(self.message)
         extra = (self.typing.stats_text(time.monotonic()) if self.mode == 2 else
-                 self.projector_app.stats_text() if self.chess_mode or self.mode == 8 else self.piano.stats_text() if self.mode == 4 else
-                 self.keyboard.stats_text() if self.mode == 9 else "")
+                 self.projector_app.stats_text() if self.chess_mode or self.mode in (3, 8) else self.piano.stats_text() if self.mode == 4 else
+                 self.keyboard.stats_text() if self.mode == 9 else
+                 self.vivia.stats_text() if self.mode == VIVIA_MODE else "")
         self.diag.setText(camera_text(self.camera, w, extra))
 
     def closeEvent(self, event):

@@ -31,6 +31,7 @@ RING_TOLERANCE = 1.2  # fingertip must be within this many squares of the ring
 
 class ProjectorChess(ProjectorSurface):
     ready_note = "Ready: touch a piece, then touch where it should go."
+    stereo_ready_note = "Two-camera touch: touch a piece, then touch its square (or slide it there)."
     drag_note = "Point your index finger at a piece and hold still to pick it up, drag it, then hold still on the square to drop it."
     hold_note = ("The shadow cannot tell touch from hover here. Point-and-hold: keep your fingertip on a square "
                  "for a second to select it, then hold on the destination.")
@@ -63,7 +64,9 @@ class ProjectorChess(ProjectorSurface):
 
     @property
     def marker_radius(self) -> float:
-        return config.PROJECTOR_MARKER_SCALE * self.game.square
+        # On a many-celled board (Gomoku) a corner square is small: keep the disc big enough for a far, oblique camera.
+        side = self.game.square * getattr(self.game, "cells", 8)
+        return max(config.PROJECTOR_MARKER_SCALE * self.game.square, config.PROJECTOR_MARKER_MIN * side)
 
     @property
     def target(self) -> tuple[float, float] | None:
@@ -116,9 +119,9 @@ class ProjectorChess(ProjectorSurface):
     def _geometry_found(self) -> None:
         view = self.canvas_in_view()
         self.detector.set_region([self.mapper.to_view(p) for p in view] if view else None)   # flips are involutions
-        if self.drag_mode:
+        if self.drag_mode or self.stereo_ready:     # two cameras: no shadow references; point-and-hold when one is blind
             self.hold_only = True
-            self._enter("play", self.drag_note, now=None)
+            self._enter("play", self.stereo_ready_note if self.stereo_ready else self.drag_note, now=None)
             return
         self.detector.invalidate()
         self.detector.set_ambient(self._dark)    # the black-canvas frame: room light without the projector
@@ -208,6 +211,8 @@ class ProjectorChess(ProjectorSurface):
         self.game.update(pointer, self._hold(pointer, now))
 
     def _play_step(self, det: Detection, now: float) -> None:
+        if self._stereo_step(det, now):
+            return
         if self.drag_mode:
             return self._drag_step(det, now)
         if self.game.revision != self._revision:    # the projected board changed: its empty-scene model is stale
@@ -227,6 +232,18 @@ class ProjectorChess(ProjectorSurface):
             self.hold_note if self.hold_only else "")
         self.game.update(pointer, self._hold(pointer, now) or self.sample.touching)
 
+    def _stereo_step(self, det: Detection, now: float) -> bool:
+        """Both cameras see the hand: the touch comes from them (touch a piece, then its square; or slide it). False
+        when they cannot tell, and the one-camera touch takes over."""
+        touching = self.stereo_touching(now)
+        pointer = self._pointer(det) if touching is not None else None
+        if pointer is None:
+            return False
+        self._anchor, self.dwell = None, 0.0
+        self.message = self.stereo_ready_note
+        self.game.update(pointer, touching)
+        return True
+
     def _hold(self, pointer, now: float) -> bool:
         """Point-and-hold touch, for when the hand hides its own shadow from the camera: True for a moment once the
         fingertip has stayed put for DWELL_S. It fires once; the finger must move away before it can fire again."""
@@ -243,14 +260,17 @@ class ProjectorChess(ProjectorSurface):
 
     def stats_text(self) -> str:
         s = self.sample
+        if self.stereo_ready:
+            return self.stereo.text()
+        note = f"{self.stereo_note}\n" if self.stereo_note else ""
         if not self.playing or s is None or s.score is None:
-            return f"touch: {self.phase}"
+            return f"{note}touch: {self.phase}"
         near = "none" if s.near is None else f"{s.near:.2f}"
-        return (f"touch        : {'TOUCH' if s.touching else 'hover'}  shadow score {s.score:.3f}\n"
+        return (f"{note}touch        : {'TOUCH' if s.touching else 'hover'}  shadow score {s.score:.3f}\n"
                 f"nearest shadow: {near} palm (a touch needs <= {config.TOUCH_NEAR_MAX})")
 
     def pointer_ring(self):
         if self.game.pointer is None:
             return None
-        touching = self.sample is not None and self.sample.touching
+        touching = self.stereo.touching if self.stereo_ready else self.sample is not None and self.sample.touching
         return self.game.pointer, QColor(40, 220, 70) if touching else QColor(255, 200, 0)

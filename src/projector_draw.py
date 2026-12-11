@@ -79,5 +79,13 @@ class ProjectorDraw(ProjectorSurface):
         if det.frame is not None and self.phase in ("dark", "markers"):
             self._geometry_step(det.frame, now)
 
+    def pen_down(self, now: float) -> bool | None:
+        """Two-camera touch: the pen is down while the fingertip touches the wall (no hold, or each stroke would lose its
+        start); None = one camera, the chosen drawing style decides."""
+        return self.stereo.touching if self.stereo_touching(now) is not None else None
+
+    def stats_text(self) -> str:
+        return self.stereo.text() if self.stereo_ready else self.stereo_note
+
     def pointer_ring(self):
         return None if self.state.cursor is None else (self.state.cursor, QColor(255, 200, 0))

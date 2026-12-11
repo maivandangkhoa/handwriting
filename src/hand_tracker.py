@@ -52,6 +52,7 @@ class Detection:
     frame: np.ndarray | None = None                  # the BGR frame this detection came from
     pose: np.ndarray | None = None                   # (33, 3) body landmarks as frame fractions + visibility (Mirror dance): the first body
     poses: list = field(default_factory=list)        # every detected body, each (33, 3) (up to config.DANCE_MAX_PEOPLE)
+    taken_at: float = 0.0                            # time.monotonic() when the camera read the frame
 
     @property
     def tip_px(self) -> tuple[float, float] | None:
@@ -70,7 +71,10 @@ class HandTracker:
                 f"Hand Landmarker model not found at {model_path}. Run: python scripts/download_model.py"
             )
         self._landmarker = self._create(vision.RunningMode.VIDEO)
-        self._still = None      # IMAGE-mode twin for crops that move every frame; created on first use
+        self._still = None      # IMAGE-mode twin for crops that change every frame (scan tiles); created on first use
+        self._follow = None     # VIDEO-mode twin for the follow crop, which stays put while the hand is inside it
+        self._follow_roi = None # the crop `_follow` tracks in: a new crop starts a new one (~7 ms), as its tracking
+                                # state is in the old crop's coordinates
         self._last_ts_ms = -1
 
     def _create(self, mode):
@@ -89,33 +93,43 @@ class HandTracker:
             log.exception("HandLandmarker init failed")
             raise ModelError(f"Could not initialise MediaPipe with {self._model_path}: {exc}") from exc
 
-    def detect(self, frame_bgr: np.ndarray, roi: Box | None = None, still: bool = False) -> Detection:
-        """Hands in `frame_bgr`, or only in its `roi` (x0, y0, x1, y1 pixels); landmarks are always in full-frame
-        pixels and `Detection.frame` is the full frame. `still`: treat the image on its own (IMAGE mode), for a
-        crop that moves between frames, which VIDEO mode's frame-to-frame tracking would misplace."""
-        x0, y0 = (roi[0], roi[1]) if roi else (0, 0)
-        crop = frame_bgr[roi[1]:roi[3], roi[0]:roi[2]] if roi else frame_bgr
+    def detect(self, frame_bgr: np.ndarray, roi: Box | None = None, mode: str = "video",
+               source: np.ndarray | None = None) -> Detection:
+        """Hands in `frame_bgr`, or only in its `roi` (x0, y0, x1, y1 pixels); landmarks are always in `frame_bgr`
+        pixels and `Detection.frame` is `frame_bgr`. `mode`: "video" (frame-to-frame tracking, smoothed), "image"
+        (each image on its own, for a crop that changes every frame, which tracking would misplace) or "follow"
+        (tracking on its own landmarker, for a crop that mostly stays put). `source`: the same picture at a higher
+        resolution; the roi is cut from it, so a small hand keeps its real detail."""
+        k = 1.0 if source is None else source.shape[1] / frame_bgr.shape[1]
+        image_bgr = frame_bgr if source is None else source
+        sx0, sy0 = (int(roi[0] * k), int(roi[1] * k)) if roi else (0, 0)
+        crop = image_bgr[sy0:int(roi[3] * k), sx0:int(roi[2] * k)] if roi else image_bgr
         h, w = crop.shape[:2]
         rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         start = time.perf_counter()
-        if still:
+        if mode == "image":
             if self._still is None:
                 self._still = self._create(vision.RunningMode.IMAGE)
             result = self._still.detect(image)
         else:
+            if mode == "follow" and (self._follow is None or roi != self._follow_roi):
+                if self._follow is not None:
+                    self._follow.close()
+                self._follow, self._follow_roi = self._create(vision.RunningMode.VIDEO), roi
             ts = max(int(time.monotonic() * 1000), self._last_ts_ms + 1)  # must strictly increase
             self._last_ts_ms = ts
-            result = self._landmarker.detect_for_video(image, ts)
+            result = (self._follow if mode == "follow" else self._landmarker).detect_for_video(image, ts)
         ms = (time.perf_counter() - start) * 1000.0
         if not result.hand_landmarks:
             return Detection(None, 0, ms, frame=frame_bgr)
-        hands = [np.array([[x0 + lm.x * w, y0 + lm.y * h] for lm in hand], dtype=np.float32)
+        hands = [np.array([[(sx0 + lm.x * w) / k, (sy0 + lm.y * h) / k] for lm in hand], dtype=np.float32)
                  for hand in result.hand_landmarks]
         labels = [(cats[0].category_name if cats else "") for cats in result.handedness]
         return Detection(hands[0], len(hands), ms, hands, labels, frame_bgr)
 
     def close(self) -> None:
         self._landmarker.close()
-        if self._still is not None:
-            self._still.close()
+        for twin in (self._still, self._follow):
+            if twin is not None:
+                twin.close()

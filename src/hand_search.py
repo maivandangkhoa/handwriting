@@ -3,7 +3,9 @@
 MediaPipe shrinks whatever it is given to ~192 px to find a palm, so a far-off hand in a big region is too small.
   board   the base region (calibrated canvas + margin, or the whole frame) in VIDEO mode: the plain behaviour, kept
           while the hand is big enough there, so near the camera nothing changes
-  follow  a square around the last hand in IMAGE mode (the crop moves every frame): a small hand fills a good part
+  follow  a square around the hand, cut from the camera's full-resolution frame, a small hand fills a good part.
+          It stays put while the hand stays well inside it and about the same size, so MediaPipe tracks (and
+          smooths) the hand from frame to frame; a crop chasing the hand every frame made a still finger jitter
   scan    no hand: alternate the base region with one overlapping tile of it, so a near hand is still found within
           two frames and a far one within 2 x tiles frames
 Only for one hand: a crop around one hand would lose the other.
@@ -56,14 +58,14 @@ class HandSearch:
         self._tile = 0
         self._base_turn = True      # scan: is the next look at the whole base region?
 
-    def plan(self, base: Box | None, frame_size: tuple[int, int]) -> tuple[Box | None, bool, str]:
-        """(roi, still, what) for the coming frame; what is "base", "tile" or "follow"."""
+    def plan(self, base: Box | None, frame_size: tuple[int, int]) -> tuple[Box | None, str, str]:
+        """(roi, tracker mode, what) for the coming frame; what is "base", "tile" or "follow"."""
         if self.state == "follow":
-            return self._follow, True, "follow"
+            return self._follow, "follow", "follow"
         if self.state == "scan" and not self._base_turn:
             ts = tiles(_box_of(base, frame_size))
-            return ts[self._tile % len(ts)], True, "tile"
-        return base, False, "base"
+            return ts[self._tile % len(ts)], "image", "tile"
+        return base, "video", "base"
 
     def observe(self, hand: np.ndarray | None, looked: str, base: Box | None, frame_size: tuple[int, int]) -> None:
         """Update the state from what the planned look found (`hand` in full-frame pixels, or None)."""
@@ -84,14 +86,27 @@ class HandSearch:
             if hand_size(hand) >= threshold:
                 self.state = "board"
                 return
+        keep = self.state == "follow" and looked == "follow" and self._fits(hand)
         self.state, self._misses = "follow", 0
-        self._follow = follow_box(hand, frame_size)
+        if not keep:
+            self._follow = follow_box(hand, frame_size)
 
-    def detect(self, tracker, frame: np.ndarray, base: Box | None):
-        """One frame through `tracker` (a HandTracker): returns the Detection and the crop used, if it was not the
-        base region (for the preview)."""
+    def _fits(self, hand: np.ndarray) -> bool:
+        """The hand is still well inside the follow crop and about the size the crop was cut for."""
+        x0, y0, x1, y1 = self._follow
+        side = x1 - x0
+        m = config.HAND_FOLLOW_EDGE * side
+        inside = (hand[:, 0].min() >= x0 + m and hand[:, 0].max() <= x1 - m and
+                  hand[:, 1].min() >= y0 + m and hand[:, 1].max() <= y1 - m)
+        want = max(config.HAND_FOLLOW_SCALE * hand_size(hand), config.HAND_FOLLOW_MIN_PX)
+        return inside and 1 / config.HAND_FOLLOW_RESIZE <= side / want <= config.HAND_FOLLOW_RESIZE
+
+    def detect(self, tracker, frame: np.ndarray, base: Box | None, full: np.ndarray | None = None):
+        """One frame through `tracker` (a HandTracker): returns the Detection and, while following a hand, the crop
+        used (for the preview; the scan tiles change every frame and would only flicker there). `full`: the same
+        frame at the camera's full resolution, which the follow crop is cut from."""
         size = (frame.shape[1], frame.shape[0])
-        roi, still, looked = self.plan(base, size)
-        det = tracker.detect(frame, roi, still)
+        roi, mode, looked = self.plan(base, size)
+        det = tracker.detect(frame, roi, mode, full if looked == "follow" else None)
         self.observe(det.landmarks_px, looked, base, size)
-        return det, (roi if still else None)
+        return det, (roi if looked == "follow" else None)

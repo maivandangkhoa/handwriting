@@ -78,9 +78,9 @@ class Rig:
 def calibrated_rig() -> Rig:
     rig = Rig()
     rig.app.start_calibration(rig.t)
-    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2)    # dark
+    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2 + config.PROJECTOR_CALIB_FRAMES)    # dark
     assert rig.app.phase == "markers"
-    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2)    # discs
+    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2 + config.PROJECTOR_CALIB_FRAMES)    # discs
     assert rig.app.phase == "learn", rig.app.message
     rig.step(n=int((config.BACKGROUND_EMPTY_S) / DT) + config.BACKGROUND_FRAMES + 3)
     assert rig.app.phase == "touch", rig.app.phase
@@ -129,9 +129,9 @@ def test_moving_the_projected_board_makes_touches_wait_for_the_scene_to_be_relea
 def test_calibration_failure_falls_back_to_manual_clicks():
     rig = Rig()
     rig.app.start_calibration(rig.t)
-    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2)
+    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) + 2 + config.PROJECTOR_CALIB_FRAMES)
     # the camera stares at a wall: the discs never show up
-    for _ in range(int(config.PROJECTOR_PHASE_S / DT) + 2):
+    for _ in range(int(config.PROJECTOR_PHASE_S / DT) + 2 + config.PROJECTOR_CALIB_FRAMES):
         frame = np.full((720, 1280, 3), 40, np.uint8)
         rig.app.on_detection(Detection(None, 0, 0.0, frame=frame), rig.t)
         rig.t += DT
@@ -163,7 +163,7 @@ def test_point_and_hold_needs_a_still_finger():
 def test_rejected_shadow_references_leave_point_and_hold():
     rig = Rig()
     rig.app.start_calibration(rig.t)
-    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) * 2 + 4)
+    rig.step(n=int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES)
     rig.step(n=int(config.BACKGROUND_EMPTY_S / DT) + config.BACKGROUND_FRAMES + 3)
     ring = rig.app.target
     for _ in range(projector_chess.MAX_REFERENCE_TRIES):     # the shadow looks the same touching and hovering

@@ -78,11 +78,11 @@ class TrackingWorker(QThread):
         last_seq = -1
         try:
             while not self.isInterruptionRequested():
-                item = self._camera.latest()
+                item = self._camera.latest_stamped()
                 if item is None or item[0] == last_seq:
                     self.msleep(2)
                     continue
-                last_seq, frame = item
+                last_seq, frame, taken_at = item
                 if self.num_hands != tracker.num_hands:
                     tracker.close()
                     tracker = HandTracker(num_hands=self.num_hands)
@@ -92,9 +92,10 @@ class TrackingWorker(QThread):
                 if self.pose:
                     det = pose_tracker.detect(frame)
                 elif tracker.num_hands == 1:
-                    det, crop = search.detect(tracker, frame, self.roi)
+                    det, crop = search.detect(tracker, frame, self.roi, self._camera.full(last_seq))
                 else:
                     det = tracker.detect(frame, self.roi)
+                det.taken_at = taken_at
                 self.search_state = search.state if not self.pose and tracker.num_hands == 1 else "-"
                 self.processed += 1
                 self.fps.tick()

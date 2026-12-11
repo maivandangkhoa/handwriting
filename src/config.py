@@ -16,9 +16,13 @@ DANCE_MAX_PEOPLE = 3            # bodies the Mirror dance follows at once
 POSE_MIN_CONFIDENCE = 0.7    # a lone hand or a chair must not pass for a person
 DANCE_FILTER = (2.5, 0.05, 2.0)    # One Euro (min_cutoff, beta, d_cutoff) per body joint, canvas px
 
-# Camera: requested values; the camera may not honour them, actuals are read back.
+# Camera: requested values; the camera may not honour them, actuals are read back. Every app works on frames of the
+# REQUEST size; the camera is read at the CAPTURE size when it can, and the follow crop around a far-off hand is cut
+# from that full-resolution frame (more real pixels on the fingertip, less jitter).
 CAMERA_REQUEST_WIDTH = 1280
 CAMERA_REQUEST_HEIGHT = 720
+CAMERA_CAPTURE_WIDTH = 1920
+CAMERA_CAPTURE_HEIGHT = 1080
 CAMERA_REQUEST_FPS = 30
 CAMERA_PROBE_COUNT = 4          # indices 0..N-1 are probed
 CAMERA_WARMUP_SECONDS = 3.0       # how long to retry the first frame before giving up
@@ -42,8 +46,25 @@ HAND_BIG_HYSTERESIS = 1.3   # following stops once the hand is this many times t
 HAND_FOLLOW_SCALE = 2.5     # follow crop side = this x the hand box's longest side
 HAND_FOLLOW_MIN_PX = 128    # ... but at least this many pixels
 HAND_FOLLOW_MISSES = 3      # frames without the hand before following gives up and scans
+HAND_FOLLOW_EDGE = 0.12     # the follow crop stays put until the hand comes this close (share of its side) to an edge ...
+HAND_FOLLOW_RESIZE = 1.5    # ... or its size drifts this many times from the one the crop was cut for
 HAND_TILE_GRID = (2, 2)     # scan tiles (columns, rows) over the searched region ...
 HAND_TILE_SIZE = 0.6        # ... each this share of its width and height (so neighbours overlap)
+
+# Two-camera touch (stereo_touch.py, a port of vivia's TouchSensor). Distances are fractions of the canvas width.
+STEREO_HFOV_DEG = 70.0      # assumed horizontal field of view, only to find where each camera stands
+STEREO_MIN_SPREAD = 0.35    # cameras whose hover parallax differs less than this cannot tell touch from hover
+STEREO_PAIR_S = 0.05        # the two cameras' frames must be taken this close to be compared
+STEREO_HISTORY_S = 0.5      # how far back a late answer looks for the other camera's frame
+STEREO_SEE_S = 0.25         # the other camera's last hand still counts as seen this long
+STEREO_GAP_S = 0.25         # a touch outlives one camera missing the hand this long
+STEREO_WINDOW = 3           # pairs whose median decides (~0.1 s at 30 FPS)
+STEREO_ENTER = 0.025        # touching below this parallax ...
+STEREO_LEAVE = 0.04         # ... until above this one
+STEREO_REVERSE = 0.02       # pulled the impossible way (behind the wall) this far: not the same point of the finger
+STEREO_RISE = 0.02          # a tap's lift: the median rising this much from its lowest ends a touch
+STEREO_HOLD_S = 0.1         # a touch must last this long before it presses
+STEREO_NEAR = 0.1           # a fingertip counts only within this far outside the canvas
 
 # Mirror the camera by default? Off suits a camera that faces the same way as the user (e.g. aimed at the screen).
 DEFAULT_MIRROR = False
@@ -118,4 +139,6 @@ TOUCH_CONFIRM_FRAMES = 2           # frames the touch condition must hold before
 BACKGROUND_EMPTY_S = 0.4           # no hand for this long before the empty scene is (re)learned
 BACKGROUND_FRAMES = 8              # frames averaged into the empty-scene model
 PROJECTOR_MARKER_SCALE = 0.32      # calibration disc radius, in board squares (discs sit on the four corner squares)
-PROJECTOR_PHASE_S = 0.8            # how long each calibration pattern is shown before the frame is captured
+PROJECTOR_MARKER_MIN = 0.045       # ... but at least this share of the board side (many-celled boards have tiny squares)
+PROJECTOR_PHASE_S = 1.2           # how long each calibration pattern is shown before the frames are captured
+PROJECTOR_CALIB_FRAMES = 5         # frames averaged per calibration pattern and camera: webcam noise drowns faint discs

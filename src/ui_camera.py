@@ -22,6 +22,7 @@ class CameraLifecycle:
         if current is not None:
             row = self.camera_box.findData(current)
             self.camera_box.setCurrentIndex(max(row, 0))
+        self._fill_touch_cameras(found)
         if found:
             self.camera_unavailable = False
             self.message = f"Found {len(found)} camera(s)."

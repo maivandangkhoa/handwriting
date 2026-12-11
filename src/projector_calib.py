@@ -24,6 +24,11 @@ def marker_centres(origin: Point, square: float, cells: int = 8) -> list[Point]:
 
 LEVELS = (40, 20, 10, 6)   # brightness increase (0..255) a disc must show; tried high to low, so a faint projector still works
 MIN_VISIBLE = 6
+PEAK_PIXELS = 100          # four discs of the smallest accepted size (40 px each) cover more than this
+# A camera looking at the wall from the side (the two-camera touch wants one on either side of the screen) sees the
+# near discs much bigger than the far ones (2.6x for one 50° off axis) and the far ones squeezed into ellipses.
+MAX_SIZE_RATIO = 3.0     # biggest / smallest of the four discs
+MAX_ELONGATION = 1.8     # a disc's bounding box may be this much wider than tall, or taller than wide
 
 
 def _disc_like(mask: np.ndarray) -> list[tuple[int, Point]]:
@@ -33,7 +38,7 @@ def _disc_like(mask: np.ndarray) -> list[tuple[int, Point]]:
     found = []
     for i in range(1, count):
         area, w, h = stats[i, cv2.CC_STAT_AREA], stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
-        if area >= 40 and 0.7 <= w / h <= 1.4 and 0.6 <= area / (w * h) <= 0.95:
+        if area >= 40 and 1 / MAX_ELONGATION <= w / h <= MAX_ELONGATION and 0.6 <= area / (w * h) <= 0.95:
             found.append((int(area), (float(centroids[i][0]), float(centroids[i][1]))))
     return sorted(found, reverse=True)
 
@@ -55,7 +60,7 @@ def _four_alike(discs: list[tuple[int, Point]]) -> list[Point] | None:
     for i in range(len(discs) - 3):
         group = discs[i:i + 4]
         big, small = group[0][0], group[3][0]
-        if big > 2.0 * small:
+        if big > MAX_SIZE_RATIO * small:
             continue
         if any(0.5 * small <= a <= 2.0 * big for a, _ in discs[:i] + discs[i + 4:]):
             continue   # another blob that could just as well be a disc: ambiguous
@@ -66,10 +71,14 @@ def _four_alike(discs: list[tuple[int, Point]]) -> list[Point] | None:
 def find_markers(dark: np.ndarray, lit: np.ndarray) -> list[Point]:
     """Raw-frame centres of the four discs (in no particular order) from a frame with the canvas black and one with
     the discs shown. Works with a dim projector in a bright room: the discs only need to be a little brighter."""
-    gray = lambda f: cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if f.ndim == 3 else f, (9, 9), 0)
+    # Brightest channel, not luma: a DLP projector flashes one colour at a time, so a frame may catch a disc in
+    # only one channel (as vivia's AutoCalibrator does).
+    gray = lambda f: cv2.GaussianBlur(f.max(axis=2) if f.ndim == 3 else f, (9, 9), 0)
     diff = gray(lit).astype(np.int16) - gray(dark).astype(np.int16)
     diff -= int(np.median(diff))     # an auto-exposure change moves the whole frame, not just the discs
-    peak = float(np.percentile(diff, 99.9))
+    # The brightness the PEAK_PIXELS-th brightest pixel gained: a fixed count, not a share of the frame, so four
+    # small far-off discs (a few hundred pixels in a 1 MP frame) still register instead of drowning in the noise.
+    peak = float(np.partition(diff.ravel(), -PEAK_PIXELS)[-PEAK_PIXELS])
     log.info("calibration diff: peak %.0f, mean brightness dark %.0f / lit %.0f", peak, gray(dark).mean(), gray(lit).mean())
     if peak < MIN_VISIBLE:
         raise MarkerError("The calibration discs are not visible: aim the camera at the projected canvas, "

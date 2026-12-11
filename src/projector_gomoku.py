@@ -5,6 +5,7 @@ from .projector_chess import ProjectorChess
 
 class ProjectorGomoku(ProjectorChess):
     ready_note = "Ready: touch an empty cell to place your stone."
+    stereo_ready_note = "Two-camera touch: touch an empty cell to place your stone."
     hold_note = "The shadow cannot tell touch from hover here. Point-and-hold: keep your fingertip on a cell for a second."
 
     @property

@@ -146,7 +146,7 @@ def calibrated_piano():
     app = ProjectorPiano((1280, 720), CANVAS, False, False, player=rec)
     app.start_calibration(0.0)
     t = 0.0
-    for i in range(int(config.PROJECTOR_PHASE_S / DT) * 2 + 4):
+    for i in range(int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES):
         app.on_detection(Detection(None, 0, 0.0, frame=camera_frame(app, i)), t)
         t += DT
     assert app.playing, app.message
@@ -175,7 +175,7 @@ def test_without_a_player_the_piano_still_tracks_and_does_not_fail():
     app = ProjectorPiano((1280, 720), CANVAS, False, False)
     app.start_calibration(0.0)
     t = 0.0
-    for i in range(int(config.PROJECTOR_PHASE_S / DT) * 2 + 4):
+    for i in range(int(config.PROJECTOR_PHASE_S / DT) * 2 + 4 + 2 * config.PROJECTOR_CALIB_FRAMES):
         app.on_detection(Detection(None, 0, 0.0, frame=camera_frame(app, i)), t)
         t += DT
     x, y = centre(64)

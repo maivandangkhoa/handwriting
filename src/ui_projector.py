@@ -5,6 +5,7 @@ import logging
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from .dance_music import SONG_NAMES, DancePlayer
 from .keyboard_sound import KeySounds
 from .piano_sound import QtPlayer
 from .projector_window import ProjectorWindow
@@ -27,14 +28,43 @@ class ProjectorApps:
     def projector_app(self):
         """The projector app of the current mode, else None."""
         return {1: self.proj, 3: self.draw_proj, 4: self.piano, 5: self.gomoku, 6: self.coloring,
-                7: self.animals, 8: self.dance, 9: self.keyboard}.get(self.mode)
+                7: self.animals, 8: self.dance, 9: self.keyboard, 10: self.vivia}.get(self.mode)
 
     def _sync_hand_roi(self):
         """Once a projector app knows where its canvas is, the tracker looks only around it (Mirror dance tracks
         bodies over the whole frame, so it keeps None)."""
         app = self.projector_app
         if self.worker is not None:
-            self.worker.roi = app.hand_roi() if app is not None and self.mode != 8 else None
+            self.worker.roi = app.hand_roi() if app is not None and not self.tracks_bodies else None
+
+    @property
+    def tracks_bodies(self) -> bool:
+        """The Mirror dance shows (on its own or inside Vivia): bodies over the whole frame, no crop."""
+        return self.mode == 8 or self.mode == 10 and self.vivia.wants_pose
+
+    # ---- Mirror dance (mode 8) controls ----
+    def _on_dance_people(self, n: int):
+        self.settings.setValue("dance_people", n)
+        self.dance.set_max_people(n)
+
+    def _on_dance_song(self, index: int):
+        self.settings.setValue("dance_song", index)
+        self.dance_song = index
+        self._play_dance_music()
+
+    def _play_dance_music(self):
+        """The chosen song loops while the Mirror dance is the current app and is silent otherwise."""
+        song = SONG_NAMES[self.dance_song - 1] if self.mode == 8 and self.dance_song > 0 else None
+        if self.dance_music is None:
+            if song is None:
+                return
+            try:
+                self.dance_music = DancePlayer()
+            except Exception as exc:   # no audio support: the dance still works, silently
+                log.error("Dance music unavailable: %s", exc)
+                self.dance.message = f"Music unavailable ({exc})"
+                return
+        self.dance_music.play(song)
 
     def _load_piano_sounds(self, row: int):
         """The 24 tones are synthesised on first use of the piano, not at start-up."""

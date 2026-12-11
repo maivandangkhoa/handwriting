@@ -273,9 +273,9 @@ def test_gomoku_screen_places_a_stone_and_the_computer_answers(shell):
 def test_go_screen_places_passes_and_changes_size(shell):
     shell.select(games.by_id("go"))
     v = shell.view
-    t = hold(shell, *view_point(v, v._px(3), v._py(3)), seconds=0.6)
-    assert v.game.stone_at(3, 3) == 0       # the board wants a full second: a finger pointing from afar jitters
-    t = hold(shell, *view_point(v, v._px(3), v._py(3)), seconds=1.1, start=t + 0.1)
+    t = hold(shell, *view_point(v, v._px(3), v._py(3)), seconds=0.4)
+    assert v.game.stone_at(3, 3) == 0       # the board wants 0.5 s (Vivia: 0.33 s): a far-off finger jitters
+    t = hold(shell, *view_point(v, v._px(3), v._py(3)), seconds=0.6, start=t + 0.1)
     assert v.game.stone_at(3, 3) == 1
     c = v._pass_btn.center()
     t = hold(shell, *view_point(v, c.x(), c.y()), seconds=0.5, start=t + 0.1)   # buttons keep Vivia's 0.33 s

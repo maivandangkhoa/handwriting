@@ -10,7 +10,7 @@ from .view import View
 
 MOVE_S = 0.7
 DWELL_S = 0.33
-BOARD_HOLD_S = 1.0      # longer than Vivia's 0.33 s on the board: a finger pointing from afar jitters across points
+BOARD_HOLD_S = 0.5      # longer than Vivia's 0.33 s on the board: a finger pointing from afar jitters across points
 AUTO_LABELS = ("auto_off", "auto_plays_black", "auto_plays_white", "auto_plays_both")
 WOOD, INK, RIM = QColor("#DEB85F"), QColor("#5D4037"), QColor("#606060")
 
